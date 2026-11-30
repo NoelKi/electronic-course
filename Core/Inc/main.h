@@ -65,6 +65,8 @@ void Error_Handler(void);
 #define MEMS_INT2_GPIO_Port GPIOC
 #define B1_Pin GPIO_PIN_0
 #define B1_GPIO_Port GPIOA
+#define TRIG_Pin GPIO_PIN_1
+#define TRIG_GPIO_Port GPIOA
 #define EXT_RESET_Pin GPIO_PIN_5
 #define EXT_RESET_GPIO_Port GPIOC
 #define I2C2_SCL_Pin GPIO_PIN_10
@@ -85,6 +87,8 @@ void Error_Handler(void);
 #define LD4_GPIO_Port GPIOC
 #define LD5_Pin GPIO_PIN_9
 #define LD5_GPIO_Port GPIOC
+#define ECHO_Pin GPIO_PIN_8
+#define ECHO_GPIO_Port GPIOA
 #define USBF4_DM_Pin GPIO_PIN_11
 #define USBF4_DM_GPIO_Port GPIOA
 #define USBF4_DP_Pin GPIO_PIN_12

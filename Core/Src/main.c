@@ -21,7 +21,8 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include <stdio.h>
+#include "usbd_cdc_if.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -44,11 +45,14 @@ I2C_HandleTypeDef hi2c2;
 
 SPI_HandleTypeDef hspi2;
 
+TIM_HandleTypeDef htim2;
+
 TSC_HandleTypeDef htsc;
 
 PCD_HandleTypeDef hpcd_USB_FS;
 
 /* USER CODE BEGIN PV */
+volatile uint32_t distance_cm = 0;   // global + volatile → im Debugger (Watch) sichtbar
 
 /* USER CODE END PV */
 
@@ -59,13 +63,34 @@ static void MX_I2C2_Init(void);
 static void MX_SPI2_Init(void);
 static void MX_TSC_Init(void);
 static void MX_USB_PCD_Init(void);
+static void MX_TIM2_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+static uint32_t hcsr04_read_cm(void)
+{
+  // 10 µs Trigger-Puls
+  HAL_GPIO_WritePin(TRIG_GPIO_Port, TRIG_Pin, GPIO_PIN_SET);
+  uint32_t t0 = __HAL_TIM_GET_COUNTER(&htim2);
+  while (__HAL_TIM_GET_COUNTER(&htim2) - t0 < 10);
+  HAL_GPIO_WritePin(TRIG_GPIO_Port, TRIG_Pin, GPIO_PIN_RESET);
 
+  // Auf steigende Flanke warten (Timeout 30 ms)
+  t0 = __HAL_TIM_GET_COUNTER(&htim2);
+  while (!HAL_GPIO_ReadPin(ECHO_GPIO_Port, ECHO_Pin))
+    if (__HAL_TIM_GET_COUNTER(&htim2) - t0 > 30000) return 0;
+
+  // Pulsdauer messen
+  uint32_t start = __HAL_TIM_GET_COUNTER(&htim2);
+  while (HAL_GPIO_ReadPin(ECHO_GPIO_Port, ECHO_Pin))
+    if (__HAL_TIM_GET_COUNTER(&htim2) - start > 30000) return 0;
+  uint32_t us = __HAL_TIM_GET_COUNTER(&htim2) - start;
+
+  return us / 58;   // Schall: 343 m/s, hin und zurück → ca. 58 µs pro cm
+}
 /* USER CODE END 0 */
 
 /**
@@ -101,10 +126,11 @@ int main(void)
   MX_SPI2_Init();
   MX_TSC_Init();
   MX_USB_PCD_Init();
+  MX_TIM2_Init();
   /* USER CODE BEGIN 2 */
-
+  HAL_TIM_Base_Start(&htim2);
   /* USER CODE END 2 */
-
+5
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
@@ -112,6 +138,15 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+    distance_cm = hcsr04_read_cm();
+    // Test ohne UART: Unter 10 cm geht die rote LED an
+    HAL_GPIO_WritePin(LD3_GPIO_Port, LD3_Pin,
+                      (distance_cm > 0 && distance_cm < 10) ? GPIO_PIN_SET : GPIO_PIN_RESET);
+    HAL_Delay(60);      // Laut Datenblatt mind. 60 ms zwischen zwei Messungen
+
+    char msg[32];
+    int len = snprintf(msg, sizeof msg, "%lu cm\r\n", distance_cm);
+    CDC_Transmit_FS((uint8_t *)msg, len);
   }
   /* USER CODE END 3 */
 }
@@ -252,6 +287,51 @@ static void MX_SPI2_Init(void)
 }
 
 /**
+  * @brief TIM2 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_TIM2_Init(void)
+{
+
+  /* USER CODE BEGIN TIM2_Init 0 */
+
+  /* USER CODE END TIM2_Init 0 */
+
+  TIM_ClockConfigTypeDef sClockSourceConfig = {0};
+  TIM_MasterConfigTypeDef sMasterConfig = {0};
+
+  /* USER CODE BEGIN TIM2_Init 1 */
+
+  /* USER CODE END TIM2_Init 1 */
+  htim2.Instance = TIM2;
+  htim2.Init.Prescaler = 47;
+  htim2.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim2.Init.Period = 4294967295;
+  htim2.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+  htim2.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+  if (HAL_TIM_Base_Init(&htim2) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sClockSourceConfig.ClockSource = TIM_CLOCKSOURCE_INTERNAL;
+  if (HAL_TIM_ConfigClockSource(&htim2, &sClockSourceConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sMasterConfig.MasterOutputTrigger = TIM_TRGO_RESET;
+  sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
+  if (HAL_TIMEx_MasterConfigSynchronization(&htim2, &sMasterConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN TIM2_Init 2 */
+
+  /* USER CODE END TIM2_Init 2 */
+
+}
+
+/**
   * @brief TSC Initialization Function
   * @param None
   * @retval None
@@ -347,6 +427,9 @@ static void MX_GPIO_Init(void)
   HAL_GPIO_WritePin(GPIOC, NCS_MEMS_SPI_Pin|EXT_RESET_Pin|LD3_Pin|LD6_Pin
                           |LD4_Pin|LD5_Pin, GPIO_PIN_RESET);
 
+  /*Configure GPIO pin Output Level */
+  HAL_GPIO_WritePin(TRIG_GPIO_Port, TRIG_Pin, GPIO_PIN_RESET);
+
   /*Configure GPIO pins : NCS_MEMS_SPI_Pin EXT_RESET_Pin LD3_Pin LD6_Pin
                            LD4_Pin LD5_Pin */
   GPIO_InitStruct.Pin = NCS_MEMS_SPI_Pin|EXT_RESET_Pin|LD3_Pin|LD6_Pin
@@ -367,6 +450,19 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Mode = GPIO_MODE_EVT_RISING;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   HAL_GPIO_Init(B1_GPIO_Port, &GPIO_InitStruct);
+
+  /*Configure GPIO pin : TRIG_Pin */
+  GPIO_InitStruct.Pin = TRIG_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+  HAL_GPIO_Init(TRIG_GPIO_Port, &GPIO_InitStruct);
+
+  /*Configure GPIO pin : ECHO_Pin */
+  GPIO_InitStruct.Pin = ECHO_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  HAL_GPIO_Init(ECHO_GPIO_Port, &GPIO_InitStruct);
 
   /* USER CODE BEGIN MX_GPIO_Init_2 */
 
